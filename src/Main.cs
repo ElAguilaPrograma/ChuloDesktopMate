@@ -11,29 +11,41 @@ public partial class Main : Node3D
     private const float PixelsPerUnit = 100f;
     private const float CharacterPixels = 360f;
     private const string ModelPath = "res://assets/models/Sunna/4903294028872374478.vrm";
-    private const string IdlePath = "res://assets/animations/Neutral Idle.fbx";
+
+    private static readonly Dictionary<BodyAnimation, string> AnimationPaths = new()
+    {
+        [BodyAnimation.Idle] = "res://assets/animations/Neutral Idle.fbx",
+        [BodyAnimation.Walk] = "res://assets/animations/Walking.fbx",
+        [BodyAnimation.SitDown] = "res://assets/animations/Stand To Sit.fbx",
+        [BodyAnimation.SwingFeet] = "res://assets/animations/Sitting.fbx",
+        [BodyAnimation.Fall] = "res://assets/animations/Falling Idle provisional.fbx",
+    };
 
     private HyprlandDesktop _desktop = null!;
-    private IWindowProvider _windows = null!;
     private IOverlayHost _overlay = null!;
     private Character _character = null!;
+    private OverlaySpace _space = null!;
+    private Behavior _behavior = null!;
 
     public override void _Ready()
     {
         // Godot uses the project name as the Wayland app id.
         _desktop = new HyprlandDesktop((string)ProjectSettings.GetSetting("application/config/name"));
-        _windows = _desktop;
         _overlay = _desktop;
 
         _overlay.Attach();
         GetWindow().Size = _overlay.Size;
 
+        // Runs after the animations, so the seat follows the current pose.
+        ProcessPriority = 1;
+        _space = new OverlaySpace(_overlay.Size, PixelsPerUnit);
         CreateScene();
+        _behavior = new Behavior(_character, _desktop, _space);
     }
 
     public override void _Process(double delta)
     {
-        _character.Target = ToWorld(FindRestingPoint());
+        _behavior.Update((float)delta);
         _overlay.SetInteractive(IsCursorOverCharacter());
     }
 
@@ -50,7 +62,7 @@ public partial class Main : Node3D
         AddChild(new Camera3D
         {
             Projection = Camera3D.ProjectionType.Orthogonal,
-            Size = _overlay.Size.Y / PixelsPerUnit,
+            Size = _space.Height,
             Position = new Vector3(0, 0, 10),
         });
         AddChild(new DirectionalLight3D
@@ -63,30 +75,15 @@ public partial class Main : Node3D
         _character = new Character
         {
             ModelPath = ModelPath,
-            IdlePath = IdlePath,
+            AnimationPaths = AnimationPaths,
             Height = CharacterPixels / PixelsPerUnit,
-            Target = ToWorld(FindRestingPoint()),
         };
         AddChild(_character);
     }
 
-    /// <summary>Returns the top edge of the latest floating window, or the floor if there is none.</summary>
-    private Vector2 FindRestingPoint()
+    private bool IsCursorOverCharacter()
     {
-        IReadOnlyList<WindowInfo> windows = _windows.GetFloatingWindows();
-        if (windows.Count == 0)
-            return new Vector2(_overlay.Size.X / 2f, _overlay.Size.Y);
-
-        Rect2 bounds = windows[0].Bounds;
-        return new Vector2(bounds.GetCenter().X, bounds.Position.Y);
-    }
-
-    private bool IsCursorOverCharacter() => _character.Contains(ToWorld(_overlay.GetCursorPosition()));
-
-    /// <summary>Converts overlay pixels to world units, with the origin at the center.</summary>
-    private Vector3 ToWorld(Vector2 pixels)
-    {
-        Vector2 centered = (pixels - (Vector2)_overlay.Size / 2f) / PixelsPerUnit;
-        return new Vector3(centered.X, -centered.Y, 0);
+        Vector2 cursor = _space.ToWorld(_overlay.GetCursorPosition());
+        return _character.Contains(new Vector3(cursor.X, cursor.Y, 0f));
     }
 }
