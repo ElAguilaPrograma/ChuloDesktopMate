@@ -10,9 +10,14 @@ public sealed class Behavior
 {
     private const float Gravity = 25f;
     private const float MaxFallSpeed = 25f;
-    private const float JumpClearance = 0.3f;
+    private const float HopClearance = 0.3f;
+    private const float MinLeapSeconds = 0.35f;
+    private const float CatchDistance = 0.4f;
+    private const float SettleSpeed = 12f;
+    private const float GiveUpSeconds = 60f;
     private const float ArrivalDistance = 0.05f;
     // Fractions of the character height.
+    private const float MaxJumpHeight = 1f;
     private const float SeatThickness = 0.05f;
     private const float SeatedHeadroom = 0.5f;
     private const float SideMargin = 0.25f;
@@ -21,13 +26,21 @@ public sealed class Behavior
     private readonly IWindowProvider _windows;
     private readonly OverlaySpace _space;
 
+    // Windows that were too high, with the time when they can be tried again.
+    private readonly Dictionary<string, float> _givenUp = [];
+
     private State _state = State.Idle;
+    private float _time;
     private float _timer = 1f;
     private float _verticalSpeed;
     private float _walkTarget;
     private string? _windowId;
     private float _seatOffset;
     private bool _swingingFeet;
+    private bool _missed;
+    private float _leapSeconds;
+    private float _leapRise;
+    private float _settle;
 
     public Behavior(Character character, IWindowProvider windows, OverlaySpace space)
     {
@@ -37,19 +50,29 @@ public sealed class Behavior
         character.Position = new Vector3(0f, space.Floor, 0f);
     }
 
-    private enum State { Idle, Walk, Jump, Sit, Fall }
+    /// <summary>Farthest distance from the center that keeps the character on screen.</summary>
+    private float WalkLimit => _space.Width / 2f - _character.Height * SideMargin;
+
+    private enum State { Idle, Walk, Crouch, Leap, Hang, Climb, Hop, Sit, Fall, Frustrated }
 
     /// <summary>Advances the current state. Call it after the animations are updated.</summary>
     public void Update(float delta)
     {
         _timer -= delta;
+        _time += delta;
+        _settle *= Mathf.Exp(-SettleSpeed * delta);
         switch (_state)
         {
             case State.Idle: UpdateIdle(); break;
             case State.Walk: UpdateWalk(delta); break;
-            case State.Jump: UpdateJump(delta); break;
+            case State.Crouch: UpdateCrouch(); break;
+            case State.Leap: UpdateLeap(); break;
+            case State.Hang: UpdateHang(); break;
+            case State.Climb: UpdateClimb(); break;
+            case State.Hop: UpdateHop(delta); break;
             case State.Sit: UpdateSit(); break;
             case State.Fall: UpdateFall(delta); break;
+            case State.Frustrated: if (_character.Progress >= 1f) StartIdle(); break;
         }
     }
 
@@ -68,27 +91,18 @@ public sealed class Behavior
         if (_timer > 0f)
             return;
 
-        Rect2? window = null;
-        foreach (WindowInfo candidate in _windows.GetFloatingWindows())
-        {
-            Rect2 edge = ToWorld(candidate);
-            if (!CanSitOn(edge))
-                continue;
-            _windowId = candidate.Id;
-            window = edge;
-            break;
-        }
-
-        float limit = _space.Width / 2f - _character.Height * SideMargin;
-        _walkTarget = window is { } target
-            ? Mathf.Clamp(target.GetCenter().X, -limit, limit)
-            : (float)GD.RandRange(-limit, limit);
+        _windowId = _windows.GetFloatingWindows().FirstOrDefault(w => IsWorthTrying(w.Id, ToWorld(w)))?.Id;
+        _walkTarget = (float)GD.RandRange(-WalkLimit, WalkLimit);
         _state = State.Walk;
         _character.Play(BodyAnimation.Walk);
     }
 
     private void UpdateWalk(float delta)
     {
+        // The window can move while the character walks toward it.
+        if (FindWindow() is { } destination)
+            _walkTarget = Mathf.Clamp(destination.GetCenter().X, -WalkLimit, WalkLimit);
+
         float distance = _walkTarget - _character.Position.X;
         if (Mathf.Abs(distance) > ArrivalDistance)
         {
@@ -96,9 +110,13 @@ public sealed class Behavior
             float step = Mathf.MoveToward(_character.Position.X, _walkTarget, _character.WalkSpeed * delta);
             MoveTo(step, _space.Floor);
         }
-        else if (FindWindow() is { } window && CanSitOn(window) && IsAbove(window))
+        else if (FindWindow() is { } window && IsAbove(window))
         {
-            StartJump(window);
+            _seatOffset = _character.Position.X - window.Position.X;
+            if (window.End.Y - _space.Floor < _character.HangReach)
+                StartHop(window);
+            else
+                StartCrouch();
         }
         else
         {
@@ -106,17 +124,83 @@ public sealed class Behavior
         }
     }
 
-    private void StartJump(Rect2 window)
+    private void StartCrouch()
     {
-        _state = State.Jump;
-        _seatOffset = _character.Position.X - window.Position.X;
-        float rise = window.End.Y - _character.Position.Y + JumpClearance;
-        _verticalSpeed = Mathf.Sqrt(2f * Gravity * Mathf.Max(rise, JumpClearance));
+        _state = State.Crouch;
+        _character.FaceAway();
+        _character.Play(BodyAnimation.Crouch);
+    }
+
+    private void UpdateCrouch()
+    {
+        if (_character.Progress < 1f)
+            return;
+        if (FindWindow() is not { } window)
+        {
+            StartIdle();
+            return;
+        }
+
+        // The jump peaks when the hands reach the edge, or at the limit if it is too high.
+        _state = State.Leap;
+        float needed = window.End.Y - _space.Floor - _character.HangReach;
+        _leapRise = Mathf.Clamp(needed, 0f, _character.Height * MaxJumpHeight);
+        _leapSeconds = Mathf.Max(MinLeapSeconds, Mathf.Sqrt(2f * _leapRise / Gravity));
+        _timer = _leapSeconds;
+        _character.Play(BodyAnimation.Leap, _leapSeconds);
+    }
+
+    private void UpdateLeap()
+    {
+        float remaining = Mathf.Max(_timer, 0f) / _leapSeconds;
+        MoveTo(_character.Position.X, _space.Floor + _leapRise * (1f - remaining * remaining));
+        if (_timer > 0f)
+            return;
+
+        _verticalSpeed = 0f;
+        if (FindWindow() is { } window && IsAbove(window)
+            && Mathf.Abs(window.End.Y - _character.Position.Y - _character.HandsHeight) <= CatchDistance)
+        {
+            _state = State.Hang;
+            _seatOffset = _character.Position.X - window.Position.X;
+            _settle = _character.Position.Y - (window.End.Y - _character.HandsHeight);
+            _character.Play(BodyAnimation.Hang);
+            return;
+        }
+
+        _missed = true;
+        if (_windowId is not null)
+            _givenUp[_windowId] = _time + GiveUpSeconds;
+        StartFall();
+    }
+
+    private void UpdateHang()
+    {
+        if (!HoldOnTo(_character.HandsHeight) || _character.Progress < 1f)
+            return;
+        _state = State.Climb;
+        _character.Play(BodyAnimation.Climb);
+    }
+
+    /// <summary>Climbs by moving the support from the hands to the feet.</summary>
+    private void UpdateClimb()
+    {
+        float shift = Mathf.SmoothStep(0.3f, 0.8f, _character.Progress);
+        if (HoldOnTo(Mathf.Lerp(_character.HandsHeight, _character.FeetHeight, shift)) && _character.Progress >= 1f)
+            StartSit();
+    }
+
+    /// <summary>Jumps straight onto an edge that is too low to hang from.</summary>
+    private void StartHop(Rect2 window)
+    {
+        _state = State.Hop;
+        float rise = window.End.Y - _character.Position.Y + HopClearance;
+        _verticalSpeed = Mathf.Sqrt(2f * Gravity * Mathf.Max(rise, HopClearance));
         _character.Face(0f);
         _character.Play(BodyAnimation.Fall);
     }
 
-    private void UpdateJump(float delta)
+    private void UpdateHop(float delta)
     {
         if (FindWindow() is not { } window)
         {
@@ -134,6 +218,7 @@ public sealed class Behavior
         _state = State.Sit;
         _swingingFeet = false;
         _timer = NextSwingDelay() + _character.DurationOf(BodyAnimation.SitDown);
+        _character.Face(0f);
         _character.Play(BodyAnimation.SitDown);
         UpdateSit();
     }
@@ -141,12 +226,11 @@ public sealed class Behavior
     /// <summary>Keeps the character on the window edge and swings its feet from time to time.</summary>
     private void UpdateSit()
     {
-        if (FindWindow() is not { } window)
-        {
-            _verticalSpeed = 0f;
-            StartFall();
+        // The hips rest on the edge once seated; until then the feet stand on it.
+        float seated = _character.HipsHeight - _character.Height * SeatThickness;
+        float progress = Mathf.SmoothStep(0f, 1f, _swingingFeet ? 1f : _character.Progress);
+        if (!HoldOnTo(Mathf.Lerp(_character.FeetHeight, seated, progress)))
             return;
-        }
 
         if (_timer <= 0f)
         {
@@ -157,17 +241,31 @@ public sealed class Behavior
             else
                 _character.HoldEnd(BodyAnimation.SitDown);
         }
+    }
 
-        // The hips rest on the edge once seated; until then the feet stand on it.
-        float seated = _character.HipsHeight - _character.Height * SeatThickness;
-        float progress = Mathf.SmoothStep(0f, 1f, _swingingFeet ? 1f : _character.Progress);
-        MoveTo(window.Position.X + Mathf.Clamp(_seatOffset, 0f, window.Size.X), window.End.Y - seated * progress);
+    /// <summary>
+    /// Follows the window with a point of the body, given as its height, on the edge.
+    /// Starts a fall and returns false if the window is gone.
+    /// </summary>
+    private bool HoldOnTo(float supportHeight)
+    {
+        if (FindWindow() is not { } window)
+        {
+            _verticalSpeed = 0f;
+            StartFall();
+            return false;
+        }
+
+        float x = window.Position.X + Mathf.Clamp(_seatOffset, 0f, window.Size.X);
+        MoveTo(x, window.End.Y - supportHeight + _settle);
+        return true;
     }
 
     private void StartFall()
     {
         _state = State.Fall;
         _windowId = null;
+        _character.Face(0f);
         _character.Play(BodyAnimation.Fall);
     }
 
@@ -177,7 +275,18 @@ public sealed class Behavior
         if (_character.Position.Y > _space.Floor)
             return;
         MoveTo(_character.Position.X, _space.Floor);
-        StartIdle();
+        if (_missed)
+            StartFrustration();
+        else
+            StartIdle();
+    }
+
+    private void StartFrustration()
+    {
+        _state = State.Frustrated;
+        _missed = false;
+        _character.Play(BodyAnimation.Frustrated);
+        _character.Express("sad", _character.DurationOf(BodyAnimation.Frustrated));
     }
 
     private void ApplyGravity(float delta)
@@ -192,8 +301,16 @@ public sealed class Behavior
     private Rect2? FindWindow() =>
         _windows.GetFloatingWindows().FirstOrDefault(w => w.Id == _windowId) is { } window ? ToWorld(window) : null;
 
-    private bool CanSitOn(Rect2 window) =>
-        window.End.Y + _character.Height * SeatedHeadroom <= _space.Ceiling && window.End.Y > _space.Floor;
+    /// <summary>Skips edges without room to sit, and high ones that were missed recently.</summary>
+    private bool IsWorthTrying(string id, Rect2 window)
+    {
+        if (window.End.Y <= _space.Floor)
+            return false;
+        float reach = _character.HangReach + _character.Height * MaxJumpHeight;
+        if (window.End.Y - _space.Floor <= reach + CatchDistance)
+            return window.End.Y + _character.Height * SeatedHeadroom <= _space.Ceiling;
+        return !_givenUp.TryGetValue(id, out float retryTime) || _time >= retryTime;
+    }
 
     private bool IsAbove(Rect2 window) =>
         _character.Position.X >= window.Position.X && _character.Position.X <= window.End.X;
