@@ -11,6 +11,7 @@ public partial class Main : Node3D
     private const float PixelsPerUnit = 100f;
     private const float CharacterPixels = 360f;
     private const string ModelPath = "res://assets/models/Sunna/4903294028872374478.vrm";
+    private const string IdlePath = "res://assets/animations/Neutral Idle.fbx";
 
     private HyprlandDesktop _desktop = null!;
     private IWindowProvider _windows = null!;
@@ -57,6 +58,7 @@ public partial class Main : Node3D
         _character = new Character
         {
             ModelPath = ModelPath,
+            IdlePath = IdlePath,
             Height = CharacterPixels / PixelsPerUnit,
             Target = ToWorld(FindRestingPoint()),
         };

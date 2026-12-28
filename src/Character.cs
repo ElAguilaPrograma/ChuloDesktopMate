@@ -13,12 +13,18 @@ public partial class Character : Node3D
     private const float BodyWidthRatio = 0.35f;
     private const string ReactionExpression = "happy";
     private const string RestExpression = "RESET";
+    // Mixamo gives this name to every animation.
+    private const string SourceAnimation = "mixamo_com";
+    private const string IdleAnimation = "idle";
 
     private AnimationPlayer _expressions = null!;
     private float _reactionLeft;
 
     /// <summary>Resource path of the VRM model.</summary>
     public required string ModelPath { get; init; }
+
+    /// <summary>Resource path of the looping idle animation.</summary>
+    public required string IdlePath { get; init; }
 
     /// <summary>Height of the character in world units.</summary>
     public required float Height { get; init; }
@@ -28,14 +34,13 @@ public partial class Character : Node3D
 
     public override void _Ready()
     {
-        if (!ResourceLoader.Exists(ModelPath))
-            throw new InvalidOperationException($"Character model not found or not imported: {ModelPath}");
-
-        var model = GD.Load<PackedScene>(ModelPath).Instantiate<Node3D>();
+        var model = LoadScene(ModelPath).Instantiate<Node3D>();
         AddChild(model);
         _expressions = model.GetNode<AnimationPlayer>("AnimationPlayer");
         model.Scale = Vector3.One * (Height / MeasureHeight(model));
         Position = Target;
+
+        CreateBodyPlayer(model).Play(IdleAnimation);
     }
 
     public override void _Process(double delta)
@@ -63,6 +68,32 @@ public partial class Character : Node3D
         Vector3 offset = point - Position;
         return Mathf.Abs(offset.X) <= Height * BodyWidthRatio / 2f && offset.Y >= 0f && offset.Y <= Height;
     }
+
+    /// <summary>Creates the player for body animations, separate from the expressions.</summary>
+    private AnimationPlayer CreateBodyPlayer(Node3D model)
+    {
+        var library = new AnimationLibrary();
+        library.AddAnimation(IdleAnimation, LoadLoop(IdlePath));
+
+        var player = new AnimationPlayer();
+        player.AddAnimationLibrary("", library);
+        model.AddChild(player);
+        return player;
+    }
+
+    private static Animation LoadLoop(string path)
+    {
+        Node scene = LoadScene(path).Instantiate();
+        Animation animation = scene.GetNode<AnimationPlayer>("AnimationPlayer").GetAnimation(SourceAnimation);
+        animation.LoopMode = Animation.LoopModeEnum.Linear;
+        scene.Free();
+        return animation;
+    }
+
+    private static PackedScene LoadScene(string path) =>
+        ResourceLoader.Exists(path)
+            ? GD.Load<PackedScene>(path)
+            : throw new InvalidOperationException($"Asset not found or not imported: {path}");
 
     /// <summary>Returns the height of the model from its origin, in its own units.</summary>
     private static float MeasureHeight(Node3D model) =>
