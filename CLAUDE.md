@@ -4,6 +4,18 @@ ChuloDesktopMate is a native Linux program that aims to provide the user with a 
 ## Goal
 Create a native Linux program that serves as a virtual companion, capable of various interactions—such as reacting to specific system events or user clicks.
 
+## Session notes
+- `docs/` holds one note per session, named by date (`YYYY-MM-DD.md`): what was done, what is pending, and what was not tested. It is not versioned.
+- Read the latest note at the start of a session. Write or update the note of the day when the user closes the session.
+- Lasting decisions and instructions go in this file, not only in the notes.
+
+## Build and run
+```bash
+dotnet build && godot-mono --path .
+```
+- `assets/models/` and `assets/animations/` are not versioned. Without them the program stops with an error that names the missing file.
+- After a fresh clone, or after adding assets, import them first: `godot-mono --headless --path . --import`
+
 ## Scope limitations
 - The first version must cover only the current system: CachyOS, Hyprland (Wayland).
 - Program for Linux only; not for Windows or macOS at the moment.
@@ -51,11 +63,12 @@ Create a native Linux program that serves as a virtual companion, capable of var
 ```text
 Main                    creates and connects everything
 ├── Character           model, animations, movement
-├── Behavior            state machine (idle, walk, jump, climb, sit, fall, frustrated, dance)
+├── Behavior            state machine (idle, walk, jump, climb, sit, fall, frustrated)
+├── OverlaySpace        overlay pixels to world units
 └── Platform
     ├── IWindowProvider → HyprlandDesktop      (desktop-specific, floating windows)
     ├── IOverlayHost    → HyprlandDesktop      (desktop-specific, overlay placement and cursor)
-    └── IMusicMonitor   → MprisMusicMonitor    (generic, MPRIS over D-Bus)
+    └── IMusicMonitor   → MprisMusicMonitor    (generic, MPRIS over D-Bus; planned)
 ```
 
 Example: `Behavior` decides to sit and asks `IWindowProvider` for the floating windows. Supporting another desktop means adding another `IWindowProvider` implementation, without touching the behavior.
@@ -72,8 +85,26 @@ Example: `Behavior` decides to sit and asks `IWindowProvider` for the floating w
 - Style: anime.
 - Model format: VRM (humanoid skeleton, facial expressions, hair and clothing physics), imported with the godot-vrm addon.
 - Animations are separate from the model and retargeted to its humanoid skeleton.
-- Required animations: idle, walk, jump/reach, climb, sit down, sitting, move feet, fall, frustrated, click reaction, dance.
+- `desktop-mate-animations.md` is the catalog of planned animations, with clip names and priorities.
 - Check the license of every model and animation before adding it, especially for redistribution.
+
+- Do not commit test models or animations. The demo model will be made for the project.
+- `BodyClip` entries in `Main.cs` say which file, and which section of it, each `BodyAnimation` uses.
+- While on a window, `Behavior` keeps a support point (hands, feet, or hips) on the edge, using the real pose. Clips need a clear support point and matching start and end poses.
+- Keep body and expression players separate, so a facial expression does not interrupt the body.
+
+### Adding a Mixamo animation
+1. Download it as FBX Binary, without skin, 30 FPS, no keyframe reduction, and "In Place" if offered.
+2. Put it in `assets/animations/` and run:
+   ```bash
+   godot-mono --headless --path . --import
+   python3 tools/setup_animations.py
+   godot-mono --headless --path . --import
+   ```
+   The first import creates the settings files. The script adds `retargeting/mixamo_bone_map.tres` to the new ones and skips those already customized. The second import applies the retargeting.
+3. Add the `BodyAnimation` value and its `BodyClip`.
+
+The script only handles `.fbx` files with Mixamo bone names. Another skeleton needs its own bone map.
 
 ## Stack
 - Language: C#
@@ -87,3 +118,5 @@ Example: `Behavior` decides to sit and asks `IWindowProvider` for the floating w
 3. Walk, sit, move feet, and fall.
 4. Jump, climb, and frustration.
 5. Music reaction.
+
+Steps 1 to 4 work, with some provisional animations.

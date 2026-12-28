@@ -8,3 +8,6 @@ obj/
 # Test models and animations, not redistributable
 assets/models/
 assets/animations/
+
+# Session notes
+docs/
