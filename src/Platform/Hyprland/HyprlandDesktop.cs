@@ -54,7 +54,8 @@ public sealed class HyprlandDesktop : IWindowProvider, IOverlayHost, IDisposable
                 float = true, pin = true,
                 move = { 0, 0 }, size = { {{Size.X}}, {{Size.Y}} },
                 no_initial_focus = true, no_focus = true, no_follow_mouse = true, no_anim = true, no_blur = true,
-                no_shadow = true, border_size = 0, rounding = 0, opacity = "1.0 override",
+                no_shadow = true, border_size = 0, rounding = 0, no_dim = true,
+                opacity = "1.0 override 1.0 override",
             })
             """);
         Task.Run(RunAsync);

@@ -53,7 +53,12 @@ public partial class Main : Node3D
             Size = _overlay.Size.Y / PixelsPerUnit,
             Position = new Vector3(0, 0, 10),
         });
-        AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-40, -30, 0) });
+        AddChild(new DirectionalLight3D
+        {
+            RotationDegrees = new Vector3(-15, -15, 0),
+            // The MToon shader dims lit surfaces to about 82%.
+            LightEnergy = 1.2f,
+        });
 
         _character = new Character
         {

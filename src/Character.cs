@@ -11,6 +11,8 @@ public partial class Character : Node3D
     private const float ReactionSeconds = 1.5f;
     // Fraction of the height, so outstretched arms do not block clicks.
     private const float BodyWidthRatio = 0.35f;
+    // Keeps the hands out of wide skirts.
+    private const float ArmSpreadDegrees = 18f;
     private const string ReactionExpression = "happy";
     private const string RestExpression = "RESET";
     // Mixamo gives this name to every animation.
@@ -73,12 +75,37 @@ public partial class Character : Node3D
     private AnimationPlayer CreateBodyPlayer(Node3D model)
     {
         var library = new AnimationLibrary();
-        library.AddAnimation(IdleAnimation, LoadLoop(IdlePath));
+        Animation idle = LoadLoop(IdlePath);
+        SpreadArms(idle, model.FindChildren("*", nameof(Skeleton3D)).Cast<Skeleton3D>().First());
+        library.AddAnimation(IdleAnimation, idle);
 
         var player = new AnimationPlayer();
         player.AddAnimationLibrary("", library);
         model.AddChild(player);
         return player;
+    }
+
+    /// <summary>Rotates the upper arms of an animation away from the body.</summary>
+    private static void SpreadArms(Animation animation, Skeleton3D skeleton)
+    {
+        float angle = Mathf.DegToRad(ArmSpreadDegrees);
+        SpreadArm(animation, skeleton, "LeftUpperArm", angle);
+        SpreadArm(animation, skeleton, "RightUpperArm", -angle);
+    }
+
+    private static void SpreadArm(Animation animation, Skeleton3D skeleton, string bone, float angle)
+    {
+        // Animation keys are relative to the parent bone, so the turn is converted to its space.
+        int parent = skeleton.GetBoneParent(skeleton.FindBone(bone));
+        Quaternion parentRest = skeleton.GetBoneGlobalRest(parent).Basis.GetRotationQuaternion();
+        Quaternion spread = parentRest.Inverse() * new Quaternion(Vector3.Back, angle) * parentRest;
+
+        int track = animation.FindTrack($"%{skeleton.Name}:{bone}", Animation.TrackType.Rotation3D);
+        for (int key = 0; key < animation.TrackGetKeyCount(track); key++)
+        {
+            var rotation = animation.TrackGetKeyValue(track, key).AsQuaternion();
+            animation.TrackSetKeyValue(track, key, spread * rotation);
+        }
     }
 
     private static Animation LoadLoop(string path)
