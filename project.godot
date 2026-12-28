@@ -28,3 +28,7 @@ project/assembly_name="ChuloDesktopMate"
 renderer/rendering_method="gl_compatibility"
 viewport/transparent_background=true
 anti_aliasing/quality/msaa_3d=2
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/Godot-MToon-Shader/plugin.cfg", "res://addons/vrm/plugin.cfg")

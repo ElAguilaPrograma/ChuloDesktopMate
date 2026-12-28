@@ -4,3 +4,7 @@ obj/
 .vs/
 .vscode/
 .claude/settings.local.json
+
+# Test models and animations, not redistributable
+assets/models/
+assets/animations/

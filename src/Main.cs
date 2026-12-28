@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using ChuloDesktopMate.Platform;
 using ChuloDesktopMate.Platform.Hyprland;
-using ChuloDesktopMate.Prototype;
 using Godot;
 
 namespace ChuloDesktopMate;
@@ -10,12 +9,13 @@ namespace ChuloDesktopMate;
 public partial class Main : Node3D
 {
     private const float PixelsPerUnit = 100f;
-    private const float CubePixels = 120f;
+    private const float CharacterPixels = 360f;
+    private const string ModelPath = "res://assets/models/Sunna/4903294028872374478.vrm";
 
     private HyprlandDesktop _desktop = null!;
     private IWindowProvider _windows = null!;
     private IOverlayHost _overlay = null!;
-    private FollowerCube _cube = null!;
+    private Character _character = null!;
 
     public override void _Ready()
     {
@@ -32,14 +32,14 @@ public partial class Main : Node3D
 
     public override void _Process(double delta)
     {
-        _cube.Target = ToWorld(FindRestingPoint()) + Vector3.Up * (_cube.Side / 2f);
-        _overlay.SetInteractive(IsCursorOverCube());
+        _character.Target = ToWorld(FindRestingPoint());
+        _overlay.SetInteractive(IsCursorOverCharacter());
     }
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (@event is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } && IsCursorOverCube())
-            _cube.React();
+        if (@event is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } && IsCursorOverCharacter())
+            _character.React();
     }
 
     public override void _ExitTree() => _desktop?.Dispose();
@@ -54,8 +54,13 @@ public partial class Main : Node3D
         });
         AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-40, -30, 0) });
 
-        _cube = new FollowerCube { Side = CubePixels / PixelsPerUnit };
-        AddChild(_cube);
+        _character = new Character
+        {
+            ModelPath = ModelPath,
+            Height = CharacterPixels / PixelsPerUnit,
+            Target = ToWorld(FindRestingPoint()),
+        };
+        AddChild(_character);
     }
 
     /// <summary>Returns the top edge of the latest floating window, or the floor if there is none.</summary>
@@ -69,11 +74,7 @@ public partial class Main : Node3D
         return new Vector2(bounds.GetCenter().X, bounds.Position.Y);
     }
 
-    private bool IsCursorOverCube()
-    {
-        Vector3 offset = ToWorld(_overlay.GetCursorPosition()) - _cube.Position;
-        return Mathf.Max(Mathf.Abs(offset.X), Mathf.Abs(offset.Y)) <= _cube.Side / 2f;
-    }
+    private bool IsCursorOverCharacter() => _character.Contains(ToWorld(_overlay.GetCursorPosition()));
 
     /// <summary>Converts overlay pixels to world units, with the origin at the center.</summary>
     private Vector3 ToWorld(Vector2 pixels)
